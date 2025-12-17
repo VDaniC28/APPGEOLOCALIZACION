@@ -1,0 +1,198 @@
+{
+  "name": "Flujo final - CORREGIDO",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/webhook/route-calculation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1104,
+        96
+      ],
+      "id": "d9721a28-e0ff-4162-abe5-3a5140749cef",
+      "name": "Webhook - Route Request",
+      "webhookId": "660a8530-5128-4353-9b60-a278af1f3ce3"
+    },
+    {
+      "parameters": {
+        "jsCode": "const webhookData = $input.first().json;\nconst data = webhookData.body;\n\nconsole.log(\"📥 Datos recibidos en body:\", JSON.stringify(data, null, 2));\n\nif (!data.origin || !data.origin.latitude || !data.origin.longitude) {\n  return {\n    error: `Campos de origen faltantes: se esperaba origin.latitude y origin.longitude`,\n    error_type: \"missing_origin_fields\",\n    received_origin: data.origin,\n    received_data: Object.keys(data)\n  };\n}\n\nif (!data.destination || !data.destination.name) {\n  return {\n    error: `Campo de destino faltante: se esperaba destination.name`,\n    error_type: \"missing_destination_field\", \n    received_destination: data.destination\n  };\n}\n\nconst originLat = parseFloat(data.origin.latitude);\nconst originLng = parseFloat(data.origin.longitude);\n\nif (isNaN(originLat) || originLat < -90 || originLat > 90) {\n  return {\n    error: `origin.latitude inválido: ${data.origin.latitude}`,\n    error_type: \"invalid_origin_lat\",\n    value: data.origin.latitude\n  };\n}\n\nif (isNaN(originLng) || originLng < -180 || originLng > 180) {\n  return {\n    error: `origin.longitude inválido: ${data.origin.longitude}`,\n    error_type: \"invalid_origin_lng\", \n    value: data.origin.longitude\n  };\n}\n\nif (data.destination.latitude && data.destination.longitude) {\n  const destLat = parseFloat(data.destination.latitude);\n  const destLng = parseFloat(data.destination.longitude);\n  \n  if (isNaN(destLat) || destLat < -90 || destLat > 90) {\n    return {\n      error: `destination.latitude inválido: ${data.destination.latitude}`,\n      error_type: \"invalid_destination_lat\",\n      value: data.destination.latitude\n    };\n  }\n  \n  if (isNaN(destLng) || destLng < -180 || destLng > 180) {\n    return {\n      error: `destination.longitude inválido: ${data.destination.longitude}`,\n      error_type: \"invalid_destination_lng\",\n      value: data.destination.longitude\n    };\n  }\n}\n\nif (!data.available_routes || !Array.isArray(data.available_routes) || data.available_routes.length === 0) {\n  return {\n    error: \"No hay rutas disponibles para analizar\",\n    error_type: \"no_routes_available\",\n    available_routes_received: data.available_routes\n  };\n}\n\nconsole.log(\"✅ Datos validados correctamente\");\n\nreturn {\n  origin: {\n    latitude: originLat,\n    longitude: originLng\n  },\n  destination: {\n    name: data.destination.name,\n    latitude: data.destination.latitude,\n    longitude: data.destination.longitude\n  },\n  available_routes: data.available_routes,\n  request_id: data.request_id,\n  total_routes: data.total_routes,\n  timestamp: data.timestamp\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        80
+      ],
+      "id": "97f79a7b-d5f9-4884-88aa-04d92ca090d8",
+      "name": "Validar Datos Entrada"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nif (data.error) {\n  return {\n    error: data.error,\n    error_type: data.error_type || 'validation',\n    field: data.field || null\n  };\n}\n\nif (!data.available_routes || !Array.isArray(data.available_routes) || data.available_routes.length === 0) {\n  return {\n    error: \"No se recibieron rutas para analizar\",\n    error_type: \"missing_routes\",\n    available_fields: Object.keys(data)\n  };\n}\n\nconst routes = data.available_routes;\n\nconst prompt = `Eres un experto en transporte público de Trujillo, Perú.\n\nAnaliza estas ${routes.length} opciones de ruta y selecciona la MEJOR considerando:\n- Menor distancia a pie (walking_distance_km) - PESO ALTO\n- Menor tiempo total (estimated_time_min) - PESO ALTO  \n- Mayor confiabilidad (reliability_score) - PESO MEDIO\n- Frecuencia del servicio (frequency_min) - PESO BAJO\n\nORIGEN: Lat ${data.origin.latitude}, Lng ${data.origin.longitude}\nDESTINO: ${data.destination.name}\n\nRUTAS DISPONIBLES:\n${routes.map((r, i) => `\nOPCIÓN ${i + 1} (ID: ${r.id}):\n- Empresa: ${r.name} | Ruta: ${r.route_name}\n- Distancia a pie: ${r.walking_distance_km} km\n- Tiempo total estimado: ${r.estimated_time_min} min\n- Tarifa: S/ ${r.fare}\n- Confiabilidad: ${(r.reliability_score * 100).toFixed(0)}%\n- Frecuencia: cada ${r.frequency_min} min\n- Parada: ${r.stop_name}\n`).join('\\n')}\n\nIMPORTANTE: \n- Responde SOLO con JSON válido\n- No incluyas markdown, texto adicional o explicaciones\n- Usa EXACTAMENTE uno de estos IDs: ${routes.map(r => r.id).join(', ')}\n\nRESPUESTA REQUERIDA (JSON):\n{\n  \"best_route_id\": \"id_seleccionado\",\n  \"confidence_score\": 0.85,\n  \"reasoning\": \"Breve explicación de 1 línea con criterios clave\"\n}`;\n\nreturn {\n  prompt: prompt,\n  request_id: data.request_id,\n  routes: routes,\n  origin: data.origin,\n  destination: data.destination,\n  total_routes: routes.length\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -688,
+        48
+      ],
+      "id": "92dcb9fc-3845-4aac-baeb-7c3af4342221",
+      "name": "Preparar Prompt para Gemini"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ \n  {\n    \"contents\": [\n      {\n        \"parts\": [\n          {\n            \"text\": $json.prompt\n          }\n        ]\n      }\n    ],\n    \"generationConfig\": {\n      \"temperature\": 0.3,\n      \"topK\": 40,\n      \"topP\": 0.95,\n      \"maxOutputTokens\": 300,\n      \"responseMimeType\": \"application/json\"\n    }\n  }\n}}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -464,
+        48
+      ],
+      "id": "23cfc26a-e666-4b7f-9f25-15498499245c",
+      "name": "Llamar Gemini AI",
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "Qn59rQUpnAer4Cpk",
+          "name": "Query Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const geminiResponse = $input.first().json;\n\nif (geminiResponse.error) {\n  return {\n    error: geminiResponse.error,\n    error_type: geminiResponse.error_type || 'gemini_call',\n    details: geminiResponse.details || null\n  };\n}\n\nlet text = '';\ntry {\n  text = geminiResponse.candidates[0].content.parts[0].text;\n} catch (e) {\n  return {\n    error: 'Formato de respuesta de Gemini inválido',\n    error_type: 'invalid_gemini_response',\n    details: JSON.stringify(geminiResponse)\n  };\n}\n\nconst cleanText = text\n  .replace(/```json\\s*/g, '')\n  .replace(/```\\s*/g, '')\n  .replace(/^JSON\\s*\\n?/i, '')\n  .trim();\n\nconsole.log(\"Texto limpio para parsear:\", cleanText);\n\nlet recommendation;\ntry {\n  recommendation = JSON.parse(cleanText);\n} catch (e) {\n  const previousData = $node[\"Preparar Prompt para Gemini\"].json;\n  const routes = previousData.routes;\n  \n  if (routes && routes.length > 0) {\n    const bestFallback = routes.reduce((best, current) => {\n      const bestScore = (1 / best.walking_distance_km) * 0.5 + best.reliability_score * 0.5;\n      const currentScore = (1 / current.walking_distance_km) * 0.5 + current.reliability_score * 0.5;\n      return currentScore > bestScore ? current : best;\n    }, routes[0]);\n    \n    recommendation = {\n      best_route_id: bestFallback.id,\n      confidence_score: 0.65,\n      reasoning: 'Selección automática por fallo en Gemini: mejor balance distancia-confiabilidad',\n      fallback_used: true,\n      parse_error: e.toString()\n    };\n  } else {\n    return {\n      error: 'No hay rutas disponibles para fallback',\n      error_type: 'no_fallback_routes',\n      details: e.toString()\n    };\n  }\n}\n\nif (!recommendation.best_route_id) {\n  return {\n    error: 'Respuesta de Gemini incompleta: falta best_route_id',\n    error_type: 'incomplete_gemini_response',\n    details: JSON.stringify(recommendation),\n    received_text: cleanText\n  };\n}\n\nif (!recommendation.confidence_score) {\n  recommendation.confidence_score = 0.8;\n}\n\nreturn recommendation;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        48
+      ],
+      "id": "8b5834f1-00db-442f-a8f5-4eee37210a3d",
+      "name": "Procesar Respuesta IA"
+    },
+    {
+      "parameters": {
+        "jsCode": "if ($json.error) {\n  return {\n    error: $json.error,\n    error_type: $json.error_type || 'selection',\n    details: $json.details || null\n  };\n}\n\nconst bestrouteid = $json.best_route_id;\nconst previousNode = $node[\"Preparar Prompt para Gemini\"];\nconst routes = previousNode.json.routes || [];\n\nif (!routes || !Array.isArray(routes) || routes.length === 0) {\n  return {\n    error: 'No hay rutas disponibles para seleccionar.',\n    error_type: 'no_routes'\n  };\n}\n\nif (!bestrouteid) {\n  return {\n    error: 'No se recibió el ID de la mejor ruta.',\n    error_type: 'missing_best_route_id',\n    available_routes: routes.map(r => r.id)\n  };\n}\n\nconst selectedRoute = routes.find(r => r.id === bestrouteid);\n\nif (!selectedRoute) {\n  return {\n    error: `No se encontró una ruta con el ID: ${bestrouteid}`,\n    error_type: 'selected_route_not_found',\n    available_routes: routes.map(r => r.id),\n    received_id: bestrouteid\n  };\n}\n\nconst result = {\n  best_route_id: bestrouteid,\n  confidence_score: $json.confidence_score || 0.7,\n  reasoning: $json.reasoning || 'Ruta seleccionada por IA',\n  best_route: selectedRoute,\n  total_routes_evaluated: routes.length,\n  request_id: previousNode.json.request_id\n};\n\nif ($json.fallback_used) {\n  result.fallback_used = true;\n  result.fallback_reason = $json.parse_error || 'Error procesando Gemini';\n}\n\nreturn result;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "cb9cc1bd-9e2c-47ba-82ab-02145aa2ddc2",
+      "name": "ruta seleccionada"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ \n  {\n    \"best_route_id\": $json.best_route_id || '',\n    \"confidence_score\": $json.confidence_score || 0,\n    \"reasoning\": $json.reasoning || '',\n    \"best_route\": $json.best_route || {},\n    \"error\": $json.error || '',\n    \"error_type\": $json.error_type || '',\n    \"success\": !$json.error,\n    \"request_id\": $json.request_id || '',\n    \"total_routes_evaluated\": $json.total_routes_evaluated || 0\n  }\n}}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        224,
+        0
+      ],
+      "id": "1980a416-087e-421c-b0e9-af81d41bc46a",
+      "name": "Webhook Response"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Route Request": {
+      "main": [
+        [
+          {
+            "node": "Validar Datos Entrada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Datos Entrada": {
+      "main": [
+        [
+          {
+            "node": "Preparar Prompt para Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Prompt para Gemini": {
+      "main": [
+        [
+          {
+            "node": "Llamar Gemini AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Llamar Gemini AI": {
+      "main": [
+        [
+          {
+            "node": "Procesar Respuesta IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar Respuesta IA": {
+      "main": [
+        [
+          {
+            "node": "ruta seleccionada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ruta seleccionada": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "f93dff32-5c6a-4c93-b574-d65430310522",
+  "meta": {
+    "instanceId": "ac64a9837fce5e0e43f9b5fe524c1f6577c0dee280245c221da168553266f63e"
+  },
+  "id": "nixH3TLYfKOk4CXT",
+  "tags": []
+}

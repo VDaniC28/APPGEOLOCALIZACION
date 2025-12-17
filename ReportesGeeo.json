@@ -1,0 +1,644 @@
+{
+  "name": "ReportesGeeo",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/webhook/generate-report",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1568,
+        112
+      ],
+      "id": "50f23dfb-0966-464c-8f37-d847f260417a",
+      "name": "Webhook - Generate Report Request",
+      "webhookId": "e21d8b40-aed5-42c9-ae00-67cf34037187"
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputData = $input.all()[0].json;\n\n// Validar campos requeridos\nif (!inputData.route_result_id) {\n  throw new Error('route_result_id es requerido');\n}\n\n// Validar formato UUID\nconst uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nif (!uuidRegex.test(inputData.route_result_id)) {\n  throw new Error('route_result_id debe ser un UUID válido');\n}\n\nreturn [{\n  json: {\n    route_result_id: inputData.route_result_id,\n    destination: inputData.destination || 'Destino no especificado',\n    include_map: inputData.include_map !== false,\n    format: inputData.format || 'pdf',\n    timestamp: new Date().toISOString(),\n    report_id: `RPT-${Date.now()}`\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1360,
+        112
+      ],
+      "id": "cb8f721b-33b4-47ed-b6ff-9ca1269869d0",
+      "name": "Validar Request ID"
+    },
+    {
+      "parameters": {
+        "url": "={{ $vars.SUPABASE_URL }}/rest/v1/route_results",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "id",
+              "value": "=eq.{{ $json.route_result_id }}"
+            },
+            {
+              "name": "select",
+              "value": "=*,transport_routes(*,transport_companies(*)),route_requests(*)"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1152,
+        112
+      ],
+      "id": "c144d473-de5a-40e2-9e3d-ca9ef953348d",
+      "name": "Obtener Datos Ruta"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9364a43c-516b-48e1-9bc6-c727382334ce",
+              "leftValue": "={{ $json.length}}",
+              "rightValue": 0,
+              "operator": {
+                "type": "array",
+                "operation": "lengthGt",
+                "rightType": "number"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -944,
+        112
+      ],
+      "id": "8ca1761f-a359-4790-9ada-eb506ac86080",
+      "name": "IF - Datos Encontrados"
+    },
+    {
+      "parameters": {
+        "jsCode": "const validatedData = $('Validar Request ID').item.json;\nconst routeData = $json[0]; // Primer resultado de Supabase\n\n// Calcular tiempo total de caminata\nconst walkingTime = Math.ceil(routeData.distance_km * 15); // ~15 min/km\n\n// Formatear empresas de transporte\nconst companies = routeData.transport_routes?.transport_companies || [];\nconst companiesList = companies.map((c, idx) => ({\n  number: idx + 1,\n  name: c.name,\n  frequency: `${c.frequency_min} min`,\n  fare: `S/ ${c.fare.toFixed(2)}`,\n  reliability: `${(c.reliability_score * 100).toFixed(0)}%`\n}));\n\n// Preparar datos para PDF\nreturn [{\n  json: {\n    report_id: validatedData.report_id,\n    route_result_id: validatedData.route_result_id,\n    \n    // Datos del reporte\n    report_data: {\n      title: \"Reporte de Ruta - Geo-Guía Trujillo\",\n      generated_date: new Date().toLocaleDateString('es-PE', {\n        year: 'numeric',\n        month: 'long',\n        day: 'numeric',\n        hour: '2-digit',\n        minute: '2-digit'\n      }),\n      destination: validatedData.destination,\n      \n      // Información de origen\n      origin: {\n        latitude: routeData.origin_lat.toFixed(6),\n        longitude: routeData.origin_lng.toFixed(6),\n        address: \"Tu ubicación actual\"\n      },\n      \n      // Información de destino\n      destination_info: {\n        name: validatedData.destination,\n        latitude: routeData.destination_lat.toFixed(6),\n        longitude: routeData.destination_lng.toFixed(6)\n      },\n      \n      // Punto de abordaje\n      boarding_point: {\n        latitude: routeData.boarding_lat.toFixed(6),\n        longitude: routeData.boarding_lng.toFixed(6),\n        distance_km: routeData.distance_km.toFixed(2),\n        walking_time_min: walkingTime,\n        description: \"Punto óptimo para abordar el transporte\"\n      },\n      \n      // Ruta seleccionada\n      selected_route: {\n        name: routeData.transport_routes?.name || \"Ruta principal\",\n        description: routeData.transport_routes?.description || \"\",\n        estimated_duration: routeData.estimated_time_min,\n        total_fare: `S/ ${routeData.estimated_fare.toFixed(2)}`,\n        confidence: `${(routeData.confidence_score * 100).toFixed(0)}%`\n      },\n      \n      // Lista de empresas\n      transport_companies: companiesList,\n      \n      // Recomendaciones\n      recommendations: [\n        `Camina ${routeData.distance_km.toFixed(2)} km (aprox. ${walkingTime} min) hasta el punto de abordaje`,\n        `Busca los transportes listados en la tabla`,\n        `El costo estimado total es de S/ ${routeData.estimated_fare.toFixed(2)}`,\n        `Tiempo total estimado: ${routeData.estimated_time_min} minutos`\n      ],\n      \n      // Mapa (URL estática de Mapbox)\n      map_image_url: `https://api.mapbox.com/styles/v1/mapbox/streets-v11/static/pin-s-bus+ff0000(${routeData.boarding_lng},${routeData.boarding_lat}),pin-s-a+0000ff(${routeData.origin_lng},${routeData.origin_lat}),pin-s-b+00ff00(${routeData.destination_lng},${routeData.destination_lat})/auto/800x600@2x?access_token=${$vars.MAPBOX_ACCESS_TOKEN}`\n    }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        -16
+      ],
+      "id": "526dfb92-e36e-41ce-92c2-04e10b8dccb8",
+      "name": "Preparar Datos PDF"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.FLASK_API_URL }}/api/generate-report",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "=application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n    \"route_result_id\": \"{{ $('Validar Request ID').item.json.route_result_id }}\"\n  }",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -480,
+        0
+      ],
+      "id": "d33e615a-5e54-4030-8c43-a4c9e5b718f8",
+      "name": "Generar PDF (Flask WeasyPrint)"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e614baf0-6ade-4b29-ab8e-810bc0ab7bd2",
+              "leftValue": "={{ $json.success }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "a46b0227-9edd-4b63-8624-8b95d2d06be8",
+              "leftValue": "={{ $json.pdf_base64 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "array",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -272,
+        0
+      ],
+      "id": "85fa8364-316d-46ec-8300-0045eb7fa7c0",
+      "name": "IF - PDF Generado Exitoso"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Obtener datos del nodo anterior\nconst pdfData = $json.pdf_base64;\nconst filename = $json.filename;\nconst reportId = $json.report_id;\nconst fileSize = $json.file_size;\n\n// Validar que exista el base64\nif (!pdfData) {\n  throw new Error('No se encontró pdf_base64 en la respuesta');\n}\n\n// Convertir base64 a Buffer binario\nconst buffer = Buffer.from(pdfData, 'base64');\n\n// Preparar metadata\nconst metadata = {\n  report_id: reportId,\n  filename: filename,\n  file_size: fileSize,\n  content_type: 'application/pdf',\n  generated_at: $json.generated_at,\n  route_result_id: $('Validar Request ID').item.json.route_result_id\n};\n\n// Retornar JSON + Binary data\nreturn [{\n  json: metadata,\n  binary: {\n    data: {\n      data: buffer.toString('base64'), // n8n espera base64 para binary data\n      mimeType: 'application/pdf',\n      fileName: filename,\n      fileExtension: 'pdf'\n    }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -64,
+        -112
+      ],
+      "id": "8cd17fc1-44de-43f5-b132-2f000acd9b86",
+      "name": "Convertir Base64 a Binario"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SUPABASE_URL }}/storage/v1/object/transport-reports/{{ $json.report_id }}.pdf",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/pdf"
+            },
+            {
+              "name": "x-upsert",
+              "value": "true"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/pdf",
+        "body": "={{ $binary.data.data }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        176,
+        -192
+      ],
+      "id": "11d20946-47ba-4a1d-81c5-26edb708595f",
+      "name": "Subir a Supabase Storage"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Obtener datos de nodos anteriores\nconst validatedData = $('Validar Request ID').item.json;\nconst pdfGenData = $('Generar PDF (Flask WeasyPrint)').item.json;\n\n// Preparar metadata completa\nreturn [{\n  json: {\n    route_result_id: validatedData.route_result_id,\n    destination: validatedData.destination,\n    report_id: pdfGenData.report_id,\n    file_size_kb: Math.ceil(pdfGenData.file_size / 1024),\n    report_type: 'pdf',\n    timestamp: pdfGenData.generated_at,\n    execution_id: $execution.id\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        16
+      ],
+      "id": "a836e556-126c-4cd5-959f-2bbe55bd6cbe",
+      "name": "Preparar Metadata Completa"
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": true
+        }
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        896,
+        -96
+      ],
+      "id": "c2687355-a071-4146-b60a-c8866ecfb4a0",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SUPABASE_URL }}/rest/v1/generated_reports",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"route_result_id\": \"{{ $json.route_result_id }}\",\n  \"destination\": \"{{ $json.destination }}\",\n  \"report_type\": \"{{ $json.report_type }}\",\n  \"file_size_kb\": \"{{ $json.file_size_kb }}\",\n  \"timestamp\": \"{{ $json.timestamp }}\"\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1232,
+        -144
+      ],
+      "id": "a4d44dac-ab24-4adc-a645-01c9b9b86b1a",
+      "name": "Registrar en generated_reports"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.SUPABASE_URL }}/rest/v1/n8n_events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $vars.SUPABASE_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"event_type\": \"report_generated\",\n  \"payload\": {\n    \"report_id\": \"{{ $json.report_id }}\",\n    \"route_result_id\": \"{{ $json.route_result_id }}\",\n    \"destination\": \"{{ $json.destination }}\",\n    \"file_size_kb\": \"{{ $json.file_size_kb }}\",\n    \"storage_key\": \"{{ $('Subir a Supabase Storage').item.json.Key }}\",\n    \"execution_id\": \"{{ $json.execution_id }}\"\n  },\n  \"status\": \"success\",\n  \"processing_time_ms\": \"{{ Math.ceil($now - new Date($('Validar Request ID').item.json.timestamp).getTime()) }}\"\n}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1088,
+        32
+      ],
+      "id": "22862662-5b1b-46f0-850e-b0a3377cbd35",
+      "name": "Log Evento n8n"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        464,
+        -80
+      ],
+      "id": "b80ebf06-3185-45bc-a256-c0a4be74749a",
+      "name": "Merge - Combinar Metadata"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"success\": false,\n  \"error\": \"Error generando el PDF en el servidor Flask\",\n  \"details\": \"{{ $(Generar PDF (Flask WeasyPrint)').item.json.error || 'Error desconocido' }}\",\n  \"route_result_id\": \"{{ $('Validar Request ID').item.json.route_result_id }}\"\n}\n",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -64,
+        96
+      ],
+      "id": "68f000ee-0bf3-4041-9a5a-40194ab7cedc",
+      "name": "Error - PDF No Generado"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1488,
+        -32
+      ],
+      "id": "002050b5-9b56-4c38-90c7-7f7d3b976621",
+      "name": "Merge Final Results"
+    },
+    {
+      "parameters": {
+        "content": "## Workflow 2: Generación de Reportes PDF\n**Double click** to edit me. [Guide](https://docs.n8n.io/workflows/sticky-notes/)",
+        "height": 720,
+        "width": 3968,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1632,
+        -256
+      ],
+      "id": "59b81174-12ec-485a-ac0c-75ef525dec13",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1712,
+        -32
+      ],
+      "id": "a18b6745-4d61-4261-920a-9e0b8ce4e8e9",
+      "name": "Preparar Response Final"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Generate Report Request": {
+      "main": [
+        [
+          {
+            "node": "Validar Request ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Request ID": {
+      "main": [
+        [
+          {
+            "node": "Obtener Datos Ruta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Obtener Datos Ruta": {
+      "main": [
+        [
+          {
+            "node": "IF - Datos Encontrados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Datos Encontrados": {
+      "main": [
+        [
+          {
+            "node": "Preparar Datos PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Datos PDF": {
+      "main": [
+        [
+          {
+            "node": "Generar PDF (Flask WeasyPrint)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generar PDF (Flask WeasyPrint)": {
+      "main": [
+        [
+          {
+            "node": "IF - PDF Generado Exitoso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - PDF Generado Exitoso": {
+      "main": [
+        [
+          {
+            "node": "Convertir Base64 a Binario",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error - PDF No Generado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convertir Base64 a Binario": {
+      "main": [
+        [
+          {
+            "node": "Subir a Supabase Storage",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Preparar Metadata Completa",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Subir a Supabase Storage": {
+      "main": [
+        [
+          {
+            "node": "Merge - Combinar Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Metadata Completa": {
+      "main": [
+        [
+          {
+            "node": "Merge - Combinar Metadata",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Registrar en generated_reports",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Evento n8n",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar en generated_reports": {
+      "main": [
+        [
+          {
+            "node": "Merge Final Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Evento n8n": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge Final Results",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge - Combinar Metadata": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Final Results": {
+      "main": [
+        [
+          {
+            "node": "Preparar Response Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "f75fe9d7-5634-4673-b9da-e8540a5c656c",
+  "meta": {
+    "instanceId": "964b640291fe1ba69b43a8f45079328ed7b64ac74c30821d7c2872800c778658"
+  },
+  "id": "OfN1jKnfEy3lmwVh",
+  "tags": []
+}
